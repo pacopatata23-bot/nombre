@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Buscaminas JS</title>
+    <style>
+        /* --- ESTILOS CSS --- */
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #c0c0c0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            user-select: none; /* Evita seleccionar texto al hacer clic rápido */
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+        }
+
+        .game-container {
+            background-color: #c0c0c0;
+            border: 3px solid white;
+            border-right-color: #808080;
+            border-bottom-color: #808080;
+            padding: 10px;
+            display: inline-block;
+        }
+
+        /* Panel superior (Marcador y carita/botón) */
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background-color: #c0c0c0;
+            border: 2px solid #808080;
+            border-right-color: white;
+            border-bottom-color: white;
+            padding: 5px;
+            margin-bottom: 10px;
+        }
+
+        #status {
+            font-weight: bold;
+            padding: 5px;
+            min-width: 100px;
+            text-align: center;
+        }
+
+        button#reset-btn {
+            font-size: 20px;
+            cursor: pointer;
+            padding: 0 10px;
+            border: 2px solid white;
+            border-right-color: #808080;
+            border-bottom-color: #808080;
+            background-color: #c0c0c0;
+        }
+
+        button#reset-btn:active {
+            border: 2px solid #808080;
+            border-right-color: white;
+            border-bottom-color: white;
+        }
+
+        /* La cuadrícula del juego */
+        #grid {
+            display: grid;
+            grid-template-columns: repeat(10, 30px); /* 10 columnas de 30px */
+            grid-template-rows: repeat(10, 30px);
+            gap: 0;
+            border: 3px solid #808080;
+            border-right-color: white;
+            border-bottom-color: white;
+        }
+
+        .cell {
+            width: 30px;
+            height: 30px;
+            background-color: #c0c0c0;
+            border: 2px solid white;
+            border-right-color: #808080;
+            border-bottom-color: #808080;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-weight: bold;
+            font-size: 18px;
+            cursor: pointer;
+            box-sizing: border-box;
+        }
+
+        /* Estilo cuando la celda es revelada */
+        .cell.revealed {
+            border: 1px solid #808080;
+            background-color: #dcdcdc;
+            cursor: default;
+        }
+
+        /* Estilo cuando es una mina y perdiste */
+        .cell.bomb {
+            background-color: red;
+        }
+
+        /* Colores para los números */
+        .c1 { color: blue; }
+        .c2 { color: green; }
+        .c3 { color: red; }
+        .c4 { color: darkblue; }
+        .c5 { color: brown; }
+        .c6 { color: teal; }
+        .c7 { color: black; }
+        .c8 { color: gray; }
+
+    </style>
+</head>
+<body>
+
+    <h1>💣 Buscaminas</h1>
+
+    <div class="game-container">
+        <div class="header">
+            <div>Minas: <span id="mines-count">0</span></div>
+            <button id="reset-btn" onclick="initGame()">😊</button>
+        </div>
+        <div id="grid"></div>
+        <div id="status" style="margin-top:10px; display:none;"></div>
+    </div>
+
+    <script>
+        /* --- LÓGICA JAVASCRIPT --- */
+        
+        const gridElement = document.getElementById('grid');
+        const minesCountElement = document.getElementById('mines-count');
+        const resetBtn = document.getElementById('reset-btn');
+        const statusMsg = document.getElementById('status');
+
+        const rows = 10;
+        const cols = 10;
+        const totalMines = 15;
+        
+        let grid = [];
+        let isGameOver = false;
+        let flags = 0;
+
+        // Inicializar el juego al cargar
+        initGame();
+
+        function initGame() {
+            grid = [];
+            isGameOver = false;
+            flags = 0;
+            gridElement.innerHTML = '';
+            resetBtn.innerText = '😊';
+            statusMsg.style.display = 'none';
+            statusMsg.innerText = '';
+            minesCountElement.innerText = totalMines;
+
+            // 1. Crear celdas vacías en memoria y en HTML
+            for (let i = 0; i < rows * cols; i++) {
+                const cell = document.createElement('div');
+                cell.classList.add('cell');
+                cell.setAttribute('id', i);
+                
+                // Evento Click Izquierdo
+                cell.addEventListener('click', () => clickCell(cell));
+                
+                // Evento Click Derecho (Bandera)
+                cell.oncontextmenu = (e) => {
+                    e.preventDefault();
+                    addFlag(cell);
+                };
+
+                gridElement.appendChild(cell);
+                grid.push({
+                    element: cell,
+                    hasBomb: false,
+                    revealed: false,
+                    flagged: false,
+                    nearbyBombs: 0
+                });
+            }
+
+            // 2. Colocar minas aleatoriamente
+            let placedMines = 0;
+            while (placedMines < totalMines) {
+                const randomIndex = Math.floor(Math.random() * (rows * cols));
+                if (!grid[randomIndex].hasBomb) {
+                    grid[randomIndex].hasBomb = true;
+                    placedMines++;
+                }
+            }
+
+            // 3. Calcular números (minas adyacentes)
+            for (let i = 0; i < grid.length; i++) {
+                if (grid[i].hasBomb) continue;
+                
+                let total = 0;
+                const isLeftEdge = (i % cols === 0);
+                const isRightEdge = (i % cols === cols - 1);
+
+                // Verificar las 8 posiciones alrededor
+                // Arriba-Izquierda, Arriba, Arriba-Derecha, etc.
+                if (i > 0 && !isLeftEdge && grid[i - 1].hasBomb) total++;
+                if (i > 9 && !isRightEdge && grid[i + 1 - cols].hasBomb) total++;
+                if (i > 10 && grid[i - cols].hasBomb) total++;
+                if (i > 11 && !isLeftEdge && grid[i - 1 - cols].hasBomb) total++;
+                if (i < 98 && !isRightEdge && grid[i + 1].hasBomb) total++;
+                if (i < 90 && !isLeftEdge && grid[i - 1 + cols].hasBomb) total++;
+                if (i < 88 && !isRightEdge && grid[i + 1 + cols].hasBomb) total++;
+                if (i < 89 && grid[i + cols].hasBomb) total++;
+
+                grid[i].nearbyBombs = total;
+            }
+        }
+
+        // Función para añadir/quitar bandera
+        function addFlag(cell) {
+            const id = cell.id;
+            if (isGameOver || grid[id].revealed) return;
+
+            if (!grid[id].flagged && flags < totalMines) {
+                grid[id].flagged = true;
+                cell.innerText = '🚩';
+                cell.classList.add('flag');
+                flags++;
+            } else if (grid[id].flagged) {
+                grid[id].flagged = false;
+                cell.innerText = '';
+                cell.classList.remove('flag');
+                flags--;
+            }
+            minesCountElement.innerText = totalMines - flags;
+        }
+
+        // Función al hacer clic en una celda
+        function clickCell(cell) {
+            const id = parseInt(cell.id);
+            
+            if (isGameOver || grid[id].revealed || grid[id].flagged) return;
+
+            if (grid[id].hasBomb) {
+                gameOver(true);
+                return;
+            }
+
+            reveal(id);
+            checkWin();
+        }
+
+        // Función recursiva para revelar áreas
+        function reveal(id) {
+            const cellObj = grid[id];
+            if (cellObj.revealed || cellObj.flagged) return;
+
+            cellObj.revealed = true;
+            cellObj.element.classList.add('revealed');
+
+            if (cellObj.nearbyBombs > 0) {
+                cellObj.element.innerText = cellObj.nearbyBombs;
+                cellObj.element.classList.add('c' + cellObj.nearbyBombs);
+                return;
+            }
+
+            // Si es 0, revelar vecinos (Flood Fill)
+            const isLeftEdge = (id % cols === 0);
+            const isRightEdge = (id % cols === cols - 1);
+
+            setTimeout(() => {
+                if (id > 0 && !isLeftEdge) reveal(id - 1);
+                if (id > 9 && !isRightEdge) reveal(id + 1 - cols);
+                if (id > 10) reveal(id - cols);
+                if (id > 11 && !isLeftEdge) reveal(id - 1 - cols);
+                if (id < 98 && !isRightEdge) reveal(id + 1);
+                if (id < 90 && !isLeftEdge) reveal(id - 1 + cols);
+                if (id < 88 && !isRightEdge) reveal(id + 1 + cols);
+                if (id < 89) reveal(id + cols);
+            }, 10);
+        }
+
+        function gameOver(lost) {
+            isGameOver = true;
+            grid.forEach(item => {
+                if (item.hasBomb) {
+                    item.element.innerText = '💣';
+                    if (lost) item.element.classList.add('bomb');
+                }
+            });
+            
+            statusMsg.style.display = 'block';
+            if (lost) {
+                resetBtn.innerText = '😵';
+                statusMsg.innerText = '¡BOOM! Has perdido.';
+                statusMsg.style.color = 'red';
+            } else {
+                resetBtn.innerText = '😎';
+                statusMsg.innerText = '¡Felicidades! Ganaste.';
+                statusMsg.style.color = 'green';
+            }
+        }
+
+        function checkWin() {
+            let matches = 0;
+            for (let i = 0; i < grid.length; i++) {
+                if (grid[i].revealed && !grid[i].hasBomb) {
+                    matches++;
+                }
+            }
+            // Si el número de revelados es igual al total menos las minas
+            if (matches === (rows * cols) - totalMines) {
+                gameOver(false);
+            }
+        }
+    </script>
+</body>
+</html>
